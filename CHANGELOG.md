@@ -6,6 +6,14 @@ dates match the releases on
 Upgrade steps for each version are in the README under
 [Upgrading](README.md#upgrading).
 
+## 2.5.1 - 2026-11-30
+
+### Fixed
+
+- The widget panel no longer runs off a short screen. It is capped at the
+  window's height and the open tab scrolls inside it, so **Send request** can
+  always be reached. If you copied the widget view, re-diff it.
+
 ## 2.5.0 - 2026-11-09
 
 ### Changed

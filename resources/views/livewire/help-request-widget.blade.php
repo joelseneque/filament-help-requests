@@ -29,11 +29,11 @@
         x-transition:leave-end="opacity-0 translate-y-2"
         {{-- The screenshot marker dialog is teleported to <body>, so clicks in it count as "outside". --}}
         @click.outside="$event.target.closest('[data-help-screenshot-modal]') || (open = false)"
-        class="absolute bottom-16 right-0 flex w-[24rem] max-w-[calc(100vw-3rem)] flex-col overflow-hidden rounded-xl bg-white shadow-2xl ring-1 ring-gray-950/10 dark:bg-gray-900 dark:ring-white/10"
+        class="absolute bottom-16 right-0 flex max-h-[calc(100dvh-7.5rem)] w-[24rem] max-w-[calc(100vw-3rem)] flex-col overflow-hidden rounded-xl bg-white shadow-2xl ring-1 ring-gray-950/10 dark:bg-gray-900 dark:ring-white/10"
         style="display: none;"
     >
         {{-- Header / Tabs --}}
-        <div class="flex items-center justify-between border-b border-gray-100 px-4 pt-3 dark:border-white/10">
+        <div class="flex shrink-0 items-center justify-between border-b border-gray-100 px-4 pt-3 dark:border-white/10">
             <div class="flex gap-4">
                 @php
                     $tabs = array_filter([
@@ -65,7 +65,7 @@
         {{-- Parley: the help chat --}}
         @if ($tab === 'parley' && $this->parleyEnabled)
             <div
-                class="flex flex-col"
+                class="flex min-h-0 flex-col overflow-y-auto [&>*]:shrink-0"
                 x-data="{
                     draft: '',
                     pending: null,
@@ -254,7 +254,7 @@
 
         {{-- New request tab --}}
         @if ($tab === 'new')
-            <form wire:submit="submit" class="flex flex-col gap-3 p-4">
+            <form wire:submit="submit" class="flex min-h-0 flex-col gap-3 overflow-y-auto p-4 [&>*]:shrink-0">
                 <div x-show="pageName !== ''">
                     <p class="text-sm text-gray-500 dark:text-gray-400">
                         About <span class="font-semibold text-gray-700 dark:text-gray-200" x-text="pageName"></span>
@@ -427,7 +427,7 @@
         {{-- My requests tab --}}
         @if ($tab === 'mine')
             {{-- One thread open at a time; the one a notification linked to starts open. --}}
-            <div class="max-h-[26rem] overflow-y-auto p-4" x-data="{ expanded: @js($highlightRequestId) }">
+            <div class="max-h-[26rem] min-h-0 overflow-y-auto p-4" x-data="{ expanded: @js($highlightRequestId) }">
                 @forelse ($this->myRequests as $request)
                     @php($isLinked = $request->id === $highlightRequestId)
                     <div
