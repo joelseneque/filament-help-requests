@@ -6,6 +6,17 @@ dates match the releases on
 Upgrade steps for each version are in the README under
 [Upgrading](README.md#upgrading).
 
+## 2.5.2 - 2026-12-17
+
+### Fixed
+
+- `help-requests:sync-github` logs every issue that fails to sync (help
+  request, repository, issue number and GitHub's message). A scheduled run's
+  output goes nowhere, so the reason used to be lost.
+- The sync no longer fails the run when GitHub is unreachable or answers with
+  a server error. The issue is picked up by the next hourly run. A missing
+  issue or refused access still fails the run.
+
 ## 2.5.1 - 2026-11-30
 
 ### Fixed

@@ -3,6 +3,7 @@
 use Filament\Actions\Testing\TestAction;
 use Filament\Support\Facades\FilamentView;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Joelseneque\HelpRequests\Enums\HelpRequestStatus;
@@ -245,6 +246,48 @@ it('syncs all linked issues with the sync command', function (): void {
     expect($helpRequest->refresh()->status)->toBe(HelpRequestStatus::Resolved);
     expect(HelpRequestSetting::first()->github_last_synced_at)->not->toBeNull();
 });
+
+it('logs a server error and leaves the issue for the next run without failing', function (): void {
+    makeGitHubSettings();
+    Log::spy();
+
+    $helpRequest = HelpRequest::factory()->create([
+        'status' => HelpRequestStatus::Open,
+        'github_issue_number' => 42,
+        'github_repository' => 'acme/app',
+        'github_issue_state' => 'open',
+    ]);
+
+    Http::fake(['api.github.com/*' => Http::response(['message' => 'Server Error'], 502)]);
+
+    $this->artisan('help-requests:sync-github')->assertSuccessful();
+
+    expect($helpRequest->refresh()->status)->toBe(HelpRequestStatus::Open);
+
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $message === 'Help request GitHub sync failed'
+        && $context['help_request_id'] === $helpRequest->id
+        && $context['github_issue_number'] === 42
+        && $context['transient'] === true);
+});
+
+it('logs and fails the run when an issue is gone or access is refused', function (int $status): void {
+    makeGitHubSettings();
+    Log::spy();
+
+    $helpRequest = HelpRequest::factory()->create([
+        'status' => HelpRequestStatus::Open,
+        'github_issue_number' => 42,
+        'github_repository' => 'acme/app',
+        'github_issue_state' => 'open',
+    ]);
+
+    Http::fake(['api.github.com/*' => Http::response(['message' => 'Nope'], $status)]);
+
+    $this->artisan('help-requests:sync-github')->assertFailed();
+
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => $context['help_request_id'] === $helpRequest->id
+        && $context['transient'] === false);
+})->with([404, 403]);
 
 it('does nothing when the sync command runs without github configured', function (): void {
     Http::fake();

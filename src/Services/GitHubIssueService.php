@@ -260,7 +260,10 @@ class GitHubIssueService
     /**
      * Pull the current issue state from GitHub and apply it locally.
      *
-     * @return array{ok: bool, message: string}
+     * `transient` is true when GitHub could not be reached or answered with a server
+     * error: worth trying again later, not a sign that anything is misconfigured.
+     *
+     * @return array{ok: bool, message: string, transient?: bool}
      */
     public function syncFromGithub(HelpRequest $helpRequest): array
     {
@@ -284,7 +287,7 @@ class GitHubIssueService
                 'error' => $e->getMessage(),
             ]);
 
-            return ['ok' => false, 'message' => 'Could not reach GitHub: '.$e->getMessage()];
+            return ['ok' => false, 'message' => 'Could not reach GitHub: '.$e->getMessage(), 'transient' => true];
         }
 
         if ($response->status() === 404) {
@@ -292,7 +295,11 @@ class GitHubIssueService
         }
 
         if ($response->failed()) {
-            return ['ok' => false, 'message' => "GitHub returned {$response->status()}: ".$this->errorMessage($response->json())];
+            return [
+                'ok' => false,
+                'message' => "GitHub returned {$response->status()}: ".$this->errorMessage($response->json()),
+                'transient' => $response->serverError(),
+            ];
         }
 
         $status = $this->applyIssue($helpRequest, $response->json());
