@@ -45,6 +45,13 @@ class AskParley
 
     protected const EMPTY_ANSWER = "Sorry, I couldn't put an answer together. Try asking another way, or raise a help request.";
 
+    protected const GAP_ANSWER = "I couldn't find that in the help library, so I've passed it on to the team to write up.";
+
+    /**
+     * Sent once when the model ends without having written an answer.
+     */
+    protected const ANSWER_PROMPT = 'Your last reply was empty, so the person has not been shown an answer. Answer their question now, in full: only this reply is shown to them. If the help library covers part of it, give that part and link the screen. If you noted a gap for the team, say briefly what is missing and that you have passed it on.';
+
     /**
      * @var array<string, mixed>
      */
@@ -67,6 +74,8 @@ class AskParley
     {
         $this->meta = [];
         $written = [];
+        $answerSoFar = '';
+        $askedAgain = false;
 
         $conversation->update(array_filter([
             'page_url' => $pageUrl,
@@ -77,7 +86,7 @@ class AskParley
             $written[] = $this->store($conversation, ParleyMessage::ROLE_USER, $this->questionContent($question, $pageUrl, $pageTitle, $user), text: $question);
 
             for ($step = 1; ; $step++) {
-                $response = $this->send($conversation, $user, lastStep: $step > self::MAX_STEPS);
+                $response = $this->send($conversation, $user, lastStep: $askedAgain || $step > self::MAX_STEPS);
 
                 if (($response->stop_reason ?? null) === 'refusal') {
                     return $written[] = $this->store(
@@ -91,17 +100,33 @@ class AskParley
 
                 $content = (array) ($response->content ?? []);
                 $toolUses = array_values(array_filter($content, fn (object $block): bool => ($block->type ?? null) === 'tool_use'));
+                $text = trim(collect($content)->where('type', 'text')->pluck('text')->implode("\n\n"));
 
                 if (($response->stop_reason ?? null) !== 'tool_use' || $toolUses === []) {
-                    $text = trim(collect($content)->where('type', 'text')->pluck('text')->implode("\n\n"));
+                    if ($text === '' && $answerSoFar === '' && ! $askedAgain) {
+                        $askedAgain = true;
+                        $written[] = $this->store($conversation, ParleyMessage::ROLE_USER, [['type' => 'text', 'text' => self::ANSWER_PROMPT]]);
+
+                        continue;
+                    }
+
+                    if ($text === '') {
+                        $text = $answerSoFar !== '' ? $answerSoFar : $this->fallbackAnswer($user, $pageUrl);
+                        $content = [['type' => 'text', 'text' => $text]];
+                    }
 
                     return $written[] = $this->store(
                         $conversation,
                         ParleyMessage::ROLE_ASSISTANT,
-                        $content === [] ? [['type' => 'text', 'text' => self::EMPTY_ANSWER]] : $content,
-                        text: $text !== '' ? $text : self::EMPTY_ANSWER,
+                        $content,
+                        text: $text,
                         meta: $this->meta,
                     );
+                }
+
+                // Text beside a lookup is a remark ("Let me check"), not an answer.
+                if ($text !== '' && array_intersect(array_column($toolUses, 'name'), [self::GAP_TOOL, self::SUGGEST_TOOL]) !== []) {
+                    $answerSoFar = $text;
                 }
 
                 $written[] = $this->store($conversation, ParleyMessage::ROLE_ASSISTANT, $content);
@@ -117,6 +142,30 @@ class AskParley
 
             throw $exception instanceof RuntimeException ? $exception : new RuntimeException($exception->getMessage(), previous: $exception);
         }
+    }
+
+    /**
+     * What the person is shown when the model wrote nothing, even when asked
+     * again: whether the gap was passed on, and the articles nearest to what
+     * they asked (the ones read for it, and the ones about their page).
+     */
+    protected function fallbackAnswer(Authenticatable $user, ?string $pageUrl): string
+    {
+        $path = filled($pageUrl) ? (string) parse_url($pageUrl, PHP_URL_PATH) : '';
+
+        $titles = collect($this->meta['articles_read'] ?? [])
+            ->map(fn (string $slug): ?KnowledgeArticle => $this->library->find($slug, $user))
+            ->filter()
+            ->merge($path !== '' ? $this->library->aboutPath($path, $user) : [])
+            ->pluck('title')
+            ->unique()
+            ->take(5);
+
+        $answer = isset($this->meta['help_article_request_id']) ? self::GAP_ANSWER : self::EMPTY_ANSWER;
+
+        return $titles->isEmpty()
+            ? $answer
+            : $answer."\n\nThe library does cover these, so you can ask me about them:\n\n- ".$titles->implode("\n- ");
     }
 
     /**

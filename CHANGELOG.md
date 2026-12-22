@@ -6,6 +6,16 @@ dates match the releases on
 Upgrade steps for each version are in the README under
 [Upgrading](README.md#upgrading).
 
+## Unreleased
+
+### Fixed
+
+- The help chat no longer shows "Sorry, I couldn't put an answer together"
+  after noting a gap in the library. An answer written beside the note is
+  shown, and when there was none the model is asked once more. If it still
+  writes nothing, the chat says whether the gap was passed on and lists the
+  nearest articles.
+
 ## 2.5.2 - 2026-12-17
 
 ### Fixed

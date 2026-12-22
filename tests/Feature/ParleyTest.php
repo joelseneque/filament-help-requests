@@ -250,6 +250,90 @@ it('files a question it could not answer as one internal request per chat', func
     Notification::assertNothingSentTo($user);
 });
 
+it('shows the answer written beside a tool call when the last turn is empty', function (array $lastTurn) {
+    $this->actingAs(User::factory()->create());
+    fakeModel([
+        modelReply([
+            ['type' => 'text', 'text' => 'Press **Send to client**. The library does not say who gets a copy.'],
+            ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'flag_missing_help', 'input' => ['question' => 'Who gets a copy of a sent quote?', 'missing' => 'Who is copied in.']],
+        ], 'tool_use'),
+        modelReply($lastTurn),
+        textReply('Yes, from the same button.'),
+    ]);
+
+    Livewire::test(HelpRequestWidget::class)
+        ->call('ask', 'How do I send a quote, and who gets a copy?')
+        ->assertSeeHtml('<strong>Send to client</strong>')
+        ->assertDontSee("couldn't put an answer together", escape: false)
+        ->call('ask', 'Can I send it again?')
+        ->assertSee('Yes, from the same button.');
+
+    $answer = ParleyMessage::query()->where('role', 'assistant')->whereNotNull('text')->first();
+
+    expect($answer->text)->toBe('Press **Send to client**. The library does not say who gets a copy.')
+        ->and($answer->meta['help_article_request_id'])->toBe(HelpRequest::query()->sole()->id);
+
+    Http::assertSentCount(3);
+})->with([
+    'no content' => [[]],
+    'blank text' => [[['type' => 'text', 'text' => ' ']]],
+]);
+
+it('asks once more for an answer when no turn had any text', function () {
+    $this->actingAs(User::factory()->create());
+    fakeModel([
+        toolReply('flag_missing_help', ['question' => 'How do I split an invoice?', 'missing' => 'Splitting invoices.']),
+        modelReply([]),
+        textReply('The library covers sending a quote, but not splitting an invoice. I have passed that on.'),
+    ]);
+
+    Livewire::test(HelpRequestWidget::class)
+        ->call('ask', 'How do I split an invoice?')
+        ->assertSee('The library covers sending a quote, but not splitting an invoice.')
+        ->assertDontSee('Your last reply was empty');
+
+    $retry = Http::recorded()[2][0];
+
+    expect($retry['tool_choice'])->toBe(['type' => 'none'])
+        ->and(json_encode(last($retry['messages'])))->toContain('Your last reply was empty')
+        ->and(ParleyConversation::query()->sole()->visibleMessages()->count())->toBe(2);
+});
+
+it('does not show a remark made while looking something up as the answer', function () {
+    $this->actingAs(User::factory()->create());
+    fakeModel([
+        modelReply([
+            ['type' => 'text', 'text' => 'Let me check that article.'],
+            ['type' => 'tool_use', 'id' => 'toolu_1', 'name' => 'read_help_article', 'input' => ['slug' => 'quotes/sending-a-quote']],
+        ], 'tool_use'),
+        modelReply([]),
+        textReply('Open the quote and press Send to client.'),
+    ]);
+
+    Livewire::test(HelpRequestWidget::class)
+        ->call('ask', 'How do I send a quote?')
+        ->assertSee('Open the quote and press Send to client.')
+        ->assertDontSee('Let me check that article.');
+});
+
+it('says what is covered and that the gap was passed on when the model never writes an answer', function () {
+    $this->actingAs(User::factory()->create());
+    fakeModel([
+        toolReply('flag_missing_help', ['question' => 'How do I split a quote?', 'missing' => 'Splitting quotes.']),
+        modelReply([]),
+        modelReply([]),
+    ]);
+
+    Livewire::test(HelpRequestWidget::class)
+        ->set('pageUrl', 'https://example.test/admin/quotes/12')
+        ->call('ask', 'How do I split a quote?')
+        ->assertSee("I've passed it on to the team", escape: false)
+        ->assertSee('How do I send a quote?')
+        ->assertDontSee("couldn't put an answer together", escape: false);
+
+    Http::assertSentCount(3);
+});
+
 it('files a thumbs down as a gap, once', function () {
     $this->actingAs(User::factory()->create());
     fakeModel([textReply('Use the Split button.')]);
