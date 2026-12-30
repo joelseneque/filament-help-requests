@@ -134,6 +134,19 @@ class HelpRequestsPlugin implements Plugin
     }
 
     /**
+     * Who can drag feature requests into order. Defaults to the same check as
+     * {@see authorizeUsing()}.
+     *
+     * @param  Closure(Authenticatable $user): bool  $callback
+     */
+    public function authorizeOrderingUsing(Closure $callback): static
+    {
+        HelpRequests::authorizeOrderingUsing($callback);
+
+        return $this;
+    }
+
+    /**
      * Which users get the in-app notification for new requests and replies.
      *
      * @param  Closure(): iterable<Authenticatable>  $callback

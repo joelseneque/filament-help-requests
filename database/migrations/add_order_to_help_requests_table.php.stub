@@ -1,0 +1,48 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * The order feature requests are to be worked in, and the place each one's
+     * GitHub issue was last told. An app that already kept its own
+     * `feature_position` keeps that column and the order in it.
+     */
+    public function up(): void
+    {
+        $isNew = ! Schema::hasColumn('help_requests', 'feature_position');
+
+        Schema::table('help_requests', function (Blueprint $table) use ($isNew): void {
+            if ($isNew) {
+                $table->unsignedInteger('feature_position')->nullable()->index();
+            }
+
+            $table->unsignedInteger('github_order')->nullable();
+        });
+
+        if (! $isNew) {
+            return;
+        }
+
+        // Oldest first, until somebody drags them.
+        DB::table('help_requests')
+            ->where('category', config('help-requests.ordering.category', 'feature'))
+            ->where('status', 'open')
+            ->where('is_internal', false)
+            ->orderBy('id')
+            ->pluck('id')
+            ->each(fn (int $id, int $index) => DB::table('help_requests')->where('id', $id)->update(['feature_position' => $index + 1]));
+    }
+
+    public function down(): void
+    {
+        // feature_position may have been the app's own, so it stays.
+        Schema::table('help_requests', function (Blueprint $table): void {
+            $table->dropColumn('github_order');
+        });
+    }
+};

@@ -5,6 +5,7 @@ namespace Joelseneque\HelpRequests;
 use Closure;
 use Filament\Facades\Filament;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Collection;
@@ -40,6 +41,10 @@ class HelpRequests
     protected static ?Closure $sendNotificationsUsing = null;
 
     protected static ?Closure $labelsUsing = null;
+
+    protected static ?Closure $authorizeOrderingUsing = null;
+
+    protected static ?Closure $narrowOrderUsing = null;
 
     protected static ?string $panelId = null;
 
@@ -293,6 +298,72 @@ class HelpRequests
     }
 
     /**
+     * Who may set the order of the feature requests. Defaults to everyone who
+     * can manage requests; they need that anyway to open the list.
+     *
+     * @param  Closure(Authenticatable $user): bool|null  $callback
+     */
+    public static function authorizeOrderingUsing(?Closure $callback): void
+    {
+        static::$authorizeOrderingUsing = $callback;
+    }
+
+    public static function canOrder(?Authenticatable $user): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+
+        return static::$authorizeOrderingUsing
+            ? (bool) (static::$authorizeOrderingUsing)($user)
+            : static::canManage($user);
+    }
+
+    /**
+     * Leave some open requests out of the order, e.g. ones not approved yet.
+     *
+     * @param  Closure(Builder<HelpRequest> $query): mixed|null  $callback
+     */
+    public static function narrowOrderUsing(?Closure $callback): void
+    {
+        static::$narrowOrderUsing = $callback;
+    }
+
+    /**
+     * @param  Builder<HelpRequest>  $query
+     * @return Builder<HelpRequest>
+     */
+    public static function narrowOrder(Builder $query): Builder
+    {
+        if (static::$narrowOrderUsing) {
+            (static::$narrowOrderUsing)($query);
+        }
+
+        return $query;
+    }
+
+    /**
+     * The category whose requests are kept in an order, or null when ordering
+     * is off or the app does not offer that category.
+     */
+    public static function orderedCategory(): ?string
+    {
+        $category = config('help-requests.ordering.category', 'feature');
+
+        return config('help-requests.ordering.enabled', true) && array_key_exists($category, static::categories())
+            ? $category
+            : null;
+    }
+
+    /**
+     * The name of the GitHub issue field that holds a request's place.
+     */
+    public static function orderField(): string
+    {
+        return (string) config('help-requests.ordering.github_field', 'Order');
+    }
+
+    /**
      * The users who hear about new requests and requester replies: the
      * configured recipient if they have an account, otherwise everyone with
      * the admin role.
@@ -479,6 +550,8 @@ class HelpRequests
         static::$adminRecipientsUsing = null;
         static::$sendNotificationsUsing = null;
         static::$labelsUsing = null;
+        static::$authorizeOrderingUsing = null;
+        static::$narrowOrderUsing = null;
         static::$panelId = null;
         static::$categories = null;
         static::$videoLinksEnabled = null;

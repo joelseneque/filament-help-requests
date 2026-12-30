@@ -23,6 +23,9 @@ User-facing docs live in README.md; keep it in sync when behaviour or options ch
 - `src/Filament/` — `HelpRequestResource` (list + view/reply page) and `HelpRequestSettings`
   page (GitHub connection).
 - `src/Support/HelpRequestNotifier.php` — all notification fan-out (admin mail + DB, requester notifications).
+- `src/Support/RequestOrder.php` — the order of feature requests: only Open ones have a place, counted from
+  `feature_position`. `PushRequestOrder` (queued) writes each place to the issue's Order field, comparing with
+  `github_order` (what GitHub was last told), so never write `feature_position` without dispatching it.
 - `src/Services/GitHubAppTokenService.php` — app JWT, installation token (cached on settings row, cache-locked refresh).
 - `src/Services/GitHubIssueService.php` — create issue, post comment, push/pull status.
 - `src/Http/Controllers/` — HMAC-verified webhook (outside `web` group, no CSRF) and GitHub App install flow.

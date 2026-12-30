@@ -72,6 +72,23 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | The order of feature requests
+    |--------------------------------------------------------------------------
+    |
+    | Requests of this category get a Features tab that is dragged into the
+    | order they should be worked in. Each linked GitHub issue carries its
+    | place in the organisation's issue field of this name (a number field).
+    |
+    */
+
+    'ordering' => [
+        'enabled' => true,
+        'category' => 'feature',
+        'github_field' => 'Order',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Parley — the help chat
     |--------------------------------------------------------------------------
     |

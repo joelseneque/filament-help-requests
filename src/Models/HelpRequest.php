@@ -12,7 +12,9 @@ use Joelseneque\HelpRequests\Database\Factories\HelpRequestFactory;
 use Joelseneque\HelpRequests\Enums\HelpRequestPriority;
 use Joelseneque\HelpRequests\Enums\HelpRequestStatus;
 use Joelseneque\HelpRequests\HelpRequests;
+use Joelseneque\HelpRequests\Jobs\PushRequestOrder;
 use Joelseneque\HelpRequests\Models\Concerns\HasAttachments;
+use Joelseneque\HelpRequests\Support\RequestOrder;
 
 /**
  * @property int $id
@@ -22,6 +24,8 @@ use Joelseneque\HelpRequests\Models\Concerns\HasAttachments;
  * @property string|null $category
  * @property HelpRequestPriority $priority
  * @property Carbon|null $due_at
+ * @property int|null $feature_position
+ * @property int|null $github_order
  * @property bool $is_internal
  * @property int|null $parley_conversation_id
  * @property string $comment
@@ -88,6 +92,38 @@ class HelpRequest extends Model
             }
 
             $request->due_at ??= $request->priority->dueAt($request->created_at ?? now());
+
+            if (RequestOrder::isOrdered($request)) {
+                $request->feature_position ??= RequestOrder::bottom();
+            }
+        });
+
+        // Back in the queue: at the bottom, wherever it was before.
+        static::updating(function (self $request): void {
+            if ($request->isDirty('status') && $request->status === HelpRequestStatus::Open && RequestOrder::isOrdered($request)) {
+                $request->feature_position = RequestOrder::bottom();
+            }
+        });
+
+        static::updated(function (self $request): void {
+            if (! RequestOrder::isOrdered($request)) {
+                return;
+            }
+
+            $dateChanged = $request->wasChanged('due_at') && $request->status === HelpRequestStatus::InProgress && $request->hasGithubIssue();
+
+            if ($dateChanged || $request->wasChanged(['status', 'feature_position', 'github_issue_number'])) {
+                PushRequestOrder::dispatch($dateChanged ? $request->id : null)->afterCommit();
+            }
+        });
+
+        static::deleted(function (self $request): void {
+            if (RequestOrder::isOrdered($request)) {
+                PushRequestOrder::dispatch(deletedIssue: ! $request->hasGithubIssue() ? null : [
+                    'repository' => (string) $request->github_repository,
+                    'number' => $request->github_issue_number,
+                ])->afterCommit();
+            }
         });
     }
 
@@ -102,6 +138,8 @@ class HelpRequest extends Model
             'due_at' => 'datetime',
             'attachments' => 'array',
             'is_internal' => 'boolean',
+            'feature_position' => 'integer',
+            'github_order' => 'integer',
             'resolved_at' => 'datetime',
             'github_issue_number' => 'integer',
             'github_synced_at' => 'datetime',

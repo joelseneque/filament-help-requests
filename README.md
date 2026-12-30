@@ -168,6 +168,37 @@ one gives it a due date.
 an app left on UTC puts the deadline mid-morning the next day for a team in
 Australia.
 
+### The order of feature requests
+
+The admin list has a **Features** tab. **Set order** there lets you drag the
+open feature requests into the order they should be worked in. A new one joins
+the bottom. One that is picked up (In Progress) or finished leaves the order,
+and one put back to Open joins the bottom again.
+
+With [GitHub connected](#github-integration-optional), each linked issue shows
+its place in an **Order** field, 1 first, so issues can be sorted by it and
+other tools can read it from GitHub. To set that up, an organisation owner adds
+the field once, for all repositories: **Organization settings → Planning →
+Issue fields → New field**, named `Order`, of type **Number**. Then run
+`php artisan help-requests:push-order` in each app to fill in existing issues.
+Without the field, ordering still works in the app and nothing is sent.
+
+Everyone who can manage requests can set the order. To narrow that:
+
+```php
+HelpRequestsPlugin::make()
+    ->authorizeOrderingUsing(fn (User $user) => $user->hasRole('manager'))
+```
+
+To leave some open requests out, for example ones not approved yet, call this
+in a service provider's `boot()` method:
+
+```php
+HelpRequests::narrowOrderUsing(fn (Builder $query) => $query->whereNotNull('approved_at'));
+```
+
+Turn it off, or order another category, under `ordering` in the config.
+
 ### Loom videos
 
 Users can paste a Loom share link with their request. Admins get the video
@@ -361,6 +392,7 @@ HelpRequestsPlugin::make()
     // Access
     ->authorizeUsing(fn (User $user) => $user->hasRole('support'))
     ->authorizeSettingsUsing(fn (User $user) => $user->hasRole('super_admin'))
+    ->authorizeOrderingUsing(fn (User $user) => $user->hasRole('manager'))
 
     // Who gets the in-app "new request / new reply" alert
     ->adminRecipientsUsing(fn () => User::role('support')->get())
@@ -459,7 +491,8 @@ In GitHub: **Settings → Developer settings → GitHub Apps → New GitHub App*
 - **Webhook secret:** any random string
 - **Repository permissions → Issues:** Read and write
 - **Organization permissions → Issue fields:** Read-only (for
-  [Priority and Target date](#priority-and-target-date))
+  [Priority and Target date](#priority-and-target-date) and
+  [the order of feature requests](#the-order-of-feature-requests))
 - **Subscribe to events:** Issues, Installation
 
 Generate a private key, then add to `.env`:
@@ -497,6 +530,7 @@ Turn it off with `github.schedule_sync => false`.
 ```bash
 php artisan help-requests:github-status   # checks env, settings, queue and a live connection
 php artisan help-requests:sync-github     # poll linked issues now; --all includes finished ones
+php artisan help-requests:push-order      # send the order of feature requests now; --dates adds due dates
 ```
 
 ## Upgrading
@@ -554,6 +588,17 @@ Follow these steps in each app that uses the package.
 ### Version notes
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list of changes.
+
+**2.6.0**
+
+- Publish and run the new migration in the same deploy: new feature requests
+  are saved with a place. Existing open ones are placed oldest first. An app
+  that already has its own `feature_position` column keeps it and its order.
+- Add the **Order** field to the GitHub organisation, then run
+  `php artisan help-requests:push-order` (see
+  [The order of feature requests](#the-order-of-feature-requests)).
+- An app that replaces the list page gets the tab and column from
+  `parent::table()` and `parent::getTabs()`.
 
 **2.5.0**
 

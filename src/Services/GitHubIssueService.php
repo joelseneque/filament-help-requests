@@ -2,7 +2,10 @@
 
 namespace Joelseneque\HelpRequests\Services;
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -13,6 +16,7 @@ use Joelseneque\HelpRequests\HelpRequests;
 use Joelseneque\HelpRequests\Models\HelpRequest;
 use Joelseneque\HelpRequests\Models\HelpRequestReply;
 use Joelseneque\HelpRequests\Models\HelpRequestSetting;
+use Joelseneque\HelpRequests\Support\RequestOrder;
 
 /**
  * Mirrors help requests into GitHub issues and keeps the two in step.
@@ -171,6 +175,13 @@ class GitHubIssueService
         $fields = $fieldNames->contains('priority') && $fieldNames->contains('target date')
             ? ' Priority and Target date fields: found.'
             : ' Priority and Target date fields: not available. Give the app read access to the organisation\'s issue fields, or ignore this for a repository owned by a personal account.';
+
+        if (HelpRequests::orderedCategory() !== null) {
+            $name = HelpRequests::orderField();
+            $fields .= $this->orderField($repository) !== null
+                ? " {$name} field: found."
+                : " {$name} field: not available. Add a number field called {$name} to the organisation's issue fields to see the order of feature requests on their issues.";
+        }
 
         return ['ok' => true, 'message' => 'Connected to '.$response->json('full_name', $repository).'.'.$fields];
     }
@@ -542,6 +553,137 @@ class GitHubIssueService
         $helpRequest->update(['github_synced_at' => now()]);
 
         return ['ok' => true, 'message' => "Issue #{$helpRequest->github_issue_number} told about the new priority."];
+    }
+
+    /**
+     * The organisation's number field that holds a feature request's place.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function orderField(string $repository, bool $fresh = false): ?array
+    {
+        return collect($this->issueFields($repository, $fresh))->first(
+            fn (array $field): bool => ($field['data_type'] ?? null) === 'number'
+                && strcasecmp((string) ($field['name'] ?? ''), HelpRequests::orderField()) === 0,
+        );
+    }
+
+    /**
+     * Put every feature request's place on its issue, writing only the ones
+     * that differ from what GitHub was last told. One that left the queue has
+     * its Order taken off and, while it is being worked on, its due date sent.
+     *
+     * @return int How many issues changed.
+     *
+     * @throws ConnectionException|RequestException When GitHub is unreachable
+     *                                              or asks to slow down, so the job tries again.
+     */
+    public function pushOrders(): int
+    {
+        if (HelpRequests::orderedCategory() === null) {
+            return 0;
+        }
+
+        $places = RequestOrder::places();
+        $changed = 0;
+
+        $requests = HelpRequest::query()
+            ->whereNotNull('github_issue_number')
+            ->where(fn (Builder $query): Builder => $query->whereKey(array_keys($places))->orWhereNotNull('github_order'))
+            ->get()
+            ->sortBy(fn (HelpRequest $request): int => $places[$request->id] ?? 0);
+
+        foreach ($requests as $request) {
+            $place = $places[$request->id] ?? null;
+
+            if ($request->github_order === $place) {
+                continue;
+            }
+
+            $repository = $request->github_repository ?: $this->settings()->githubRepository();
+
+            $sent = $place === null
+                ? $this->clearOrder($repository, $request->github_issue_number)
+                : $this->writeField($repository, $request->github_issue_number, $this->orderField($repository), $place);
+
+            if (! $sent) {
+                continue;
+            }
+
+            // Not through the model: GitHub being told is not a change to the request.
+            HelpRequest::query()->whereKey($request->id)->toBase()->update(['github_order' => $place]);
+            $changed++;
+
+            if ($place === null && $request->status === HelpRequestStatus::InProgress) {
+                $this->pushTargetDate($request);
+            }
+        }
+
+        return $changed;
+    }
+
+    /**
+     * Take the Order off an issue.
+     */
+    public function clearOrder(string $repository, int $number): bool
+    {
+        return $this->writeField($repository, $number, $this->orderField($repository), null);
+    }
+
+    /**
+     * Send a request's due date to its issue's Target date.
+     */
+    public function pushTargetDate(HelpRequest $helpRequest): bool
+    {
+        if (! $helpRequest->hasGithubIssue()) {
+            return false;
+        }
+
+        $repository = $helpRequest->github_repository ?: $this->settings()->githubRepository();
+        $field = collect($this->issueFields($repository))->first(
+            fn (array $field): bool => ($field['data_type'] ?? null) === 'date'
+                && strcasecmp((string) ($field['name'] ?? ''), 'Target date') === 0,
+        );
+
+        return $this->writeField($repository, $helpRequest->github_issue_number, $field, $helpRequest->due_at?->toDateString());
+    }
+
+    /**
+     * Set one issue field, or clear it with null, leaving the others alone.
+     *
+     * @param  array<string, mixed>|null  $field
+     */
+    protected function writeField(string $repository, int $number, ?array $field, int|string|null $value): bool
+    {
+        if ($field === null) {
+            return false;
+        }
+
+        $url = "/repos/{$repository}/issues/{$number}/issue-field-values";
+        $client = $this->client($this->settings());
+
+        $response = $value === null
+            ? $client->delete("{$url}/{$field['id']}")
+            : $client->post($url, ['issue_field_values' => [['field_id' => (int) $field['id'], 'value' => $value]]]);
+
+        // Nothing was set, or the issue has gone: cleared either way.
+        if ($response->successful() || ($value === null && $response->status() === 404)) {
+            return true;
+        }
+
+        if ($response->serverError() || in_array($response->status(), [401, 403, 429], true)) {
+            $response->throw();
+        }
+
+        Log::warning('GitHub refused an issue field', [
+            'repository' => $repository,
+            'issue' => $number,
+            'field' => $field['name'] ?? null,
+            'status' => $response->status(),
+            'body' => $response->json(),
+        ]);
+
+        return false;
     }
 
     /**
