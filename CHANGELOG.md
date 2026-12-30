@@ -6,6 +6,23 @@ dates match the releases on
 Upgrade steps for each version are in the README under
 [Upgrading](README.md#upgrading).
 
+## 2.6.0 - 2026-12-30
+
+### Added
+
+- Feature requests can be put in the order they should be worked in. The list
+  has a **Features** tab with **Set order**, where the open ones are dragged
+  into place. Each linked GitHub issue carries its place in the organisation's
+  **Order** issue field (a number field you add once), and it is kept right as
+  requests are raised, picked up, finished or reopened. See
+  [The order of feature requests](README.md#the-order-of-feature-requests).
+- `authorizeOrderingUsing()` chooses who can set the order, and
+  `HelpRequests::narrowOrderUsing()` leaves some open requests out of it.
+- `help-requests:push-order` sends the order now. It also runs hourly.
+- The Target date of a feature request being worked on follows its due date.
+
+This release has a migration, to run in the same deploy. See [Upgrading](README.md#upgrading).
+
 ## 2.5.2 - 2026-12-17
 
 ### Fixed
